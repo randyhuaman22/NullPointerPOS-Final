@@ -56,6 +56,7 @@ class PosRepositoryRest(private val api: PosApi, private val socket: CocinaSocke
         api.crearUsuario(CrearUsuarioRequest(codigo, nombre, correo.ifBlank { null }, pin, rol))
 
     override suspend fun activarUsuario(id: Long, activo: Boolean) = api.activar(id, activo)
+    override suspend fun eliminarUsuario(id: Long) = api.eliminarUsuario(id)
 
     // --- SPRINT 2 ---
     override suspend fun cocina() = api.cocina().map { it.dominio() }
@@ -99,12 +100,24 @@ class PosRepositoryRest(private val api: PosApi, private val socket: CocinaSocke
     override suspend fun cierreCaja(idTurno: Long, efectivoReal: Double, motivo: String) =
         api.cierreCaja(CierreCajaRequest(efectivoReal, motivo, idTurno, efectivoReal, motivo)).dominio()
 
+    override suspend fun cerrarTurnoPorId(idTurno: Long, efectivoReal: Double, motivo: String) =
+        api.cerrarTurnoPorId(idTurno, CierreCajaRequest(efectivoReal, motivo, idTurno, efectivoReal, motivo)).dominio()
+
+    override suspend fun resumenTurnoActual() = api.resumenTurnoActual()?.dominio()
+
+    override suspend fun turnosCaja() = api.turnosCaja().map { it.dominio() }
+
     override suspend fun simularTarjeta(solicitud: SolicitudSimularTarjeta): RespuestaSimuladorTarjeta {
         return api.simularTarjeta(solicitud)
     }
 
     override suspend fun emitirComprobanteSunat(solicitud: SolicitudEmitirComprobante): RespuestaComprobanteSunat {
         return api.emitirComprobanteSunat(solicitud)
+    }
+
+    override suspend fun reintentarComprobante(idComprobante: Long): RespuestaComprobanteSunat {
+        require(idComprobante > 0L) { "El comprobante pendiente no tiene un identificador válido." }
+        return api.reintentarComprobante(idComprobante)
     }
 
     // --- SPRINT 3 ---
@@ -140,6 +153,8 @@ class PosRepositoryRest(private val api: PosApi, private val socket: CocinaSocke
         api.anularPedido(idPedido, AnularPedidoRequest(motivo))
     }
 
+    override suspend fun eliminarPedido(idPedido: Long) = api.eliminarPedido(idPedido)
+
     override suspend fun insumos() = api.insumos().map { it.dominio() }
 
     override suspend fun crearInsumo(codigo: String, nombre: String, unidad: String, stock: Double, minimo: Double, costo: Double) {
@@ -165,4 +180,22 @@ class PosRepositoryRest(private val api: PosApi, private val socket: CocinaSocke
     override suspend fun reporteVentasPorHora() = api.reporteVentasPorHora().map { it.dominio() }
     override suspend fun reportePlatosPopulares() = api.reportePlatosPopulares().map { it.dominio() }
     override suspend fun auditoriaPedidos() = api.auditoriaPedidos().map { it.dominio() }
+
+    override suspend fun mesasAdmin() = api.mesasAdmin()
+    override suspend fun crearMesa(codigoMesa: String, nombreArea: String, capacidad: Int) =
+        api.crearMesa(SolicitudMesaAdmin(codigoMesa, nombreArea, capacidad))
+    override suspend fun actualizarMesa(idMesa: Long, codigoMesa: String, nombreArea: String, capacidad: Int) =
+        api.actualizarMesa(idMesa, SolicitudMesaAdmin(codigoMesa, nombreArea, capacidad))
+    override suspend fun desactivarMesa(idMesa: Long) = api.desactivarMesa(idMesa)
+    override suspend fun restaurarMesa(idMesa: Long) = api.restaurarMesa(idMesa)
+    override suspend fun marcarMesaFueraServicio(idMesa: Long) = api.marcarMesaFueraServicio(idMesa)
+    override suspend fun habilitarMesa(idMesa: Long) = api.habilitarMesa(idMesa)
+
+    override suspend fun productosAdmin() = api.productosAdmin()
+    override suspend fun categoriasAdmin() = api.categoriasAdmin()
+    override suspend fun estacionesAdmin() = api.estacionesAdmin()
+    override suspend fun crearProductoAdmin(b: SolicitudProductoAdmin) = api.crearProductoAdmin(b)
+    override suspend fun actualizarProductoAdmin(idProducto: Long, b: SolicitudProductoAdmin) = api.actualizarProductoAdmin(idProducto, b)
+    override suspend fun desactivarProductoAdmin(idProducto: Long) = api.desactivarProductoAdmin(idProducto)
+    override suspend fun restaurarProductoAdmin(idProducto: Long) = api.restaurarProductoAdmin(idProducto)
 }

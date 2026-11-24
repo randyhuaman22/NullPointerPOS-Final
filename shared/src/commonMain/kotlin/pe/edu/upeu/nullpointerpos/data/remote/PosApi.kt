@@ -58,7 +58,11 @@ class PosApi(val client: HttpClient, private val store: LocalStore, private val 
         }
         if (!response.status.isSuccess()) {
             val message = runCatching {
-                Json.parseToJsonElement(response.bodyAsText()).jsonObject["mensaje"]?.jsonPrimitive?.content
+                val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                listOf("mensaje", "message", "detail", "error", "title")
+                    .asSequence()
+                    .mapNotNull { key -> body[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } }
+                    .firstOrNull()
             }.getOrNull()
             throw FalloApi(response.status.value, message ?: "No se pudo completar la operación (HTTP ${response.status.value}).")
         }
@@ -87,6 +91,10 @@ class PosApi(val client: HttpClient, private val store: LocalStore, private val 
     suspend fun crearUsuario(b: CrearUsuarioRequest) { call("administracion/usuarios", HttpMethod.Post, b) }
     suspend fun activar(id: Long, activo: Boolean) {
         call("administracion/usuarios/$id/" + if (activo) "activar" else "desactivar", HttpMethod.Patch)
+    }
+    suspend fun eliminarUsuario(id: Long) {
+        // El backend conserva auditoría y relaciones: DELETE significa baja lógica.
+        call("administracion/usuarios/$id", HttpMethod.Delete)
     }
 
     // --- SPRINT 2 ---
@@ -123,11 +131,26 @@ class PosApi(val client: HttpClient, private val store: LocalStore, private val 
     suspend fun cierreCaja(b: CierreCajaRequest): CierreCajaResponse =
         call("caja/cierre", HttpMethod.Post, b).body()
 
+    suspend fun cerrarTurnoPorId(idTurno: Long, b: CierreCajaRequest): CierreCajaResponse =
+        call("caja/turnos/$idTurno/cierre", HttpMethod.Post, b).body()
+
+    suspend fun resumenTurnoActual(): ResumenTurnoCajaDto? {
+        return try { call("caja/turnos/resumen-actual").body<ResumenTurnoCajaDto>() }
+        catch (e: FalloApi) { if (e.codigo == 404) null else throw e }
+    }
+
+    suspend fun turnosCaja(): List<ResumenTurnoCajaDto> =
+        call("caja/turnos").body()
+
     suspend fun simularTarjeta(b: SolicitudSimularTarjeta): RespuestaSimuladorTarjeta =
         call("caja/simulador-tarjeta", HttpMethod.Post, b).body()
 
     suspend fun emitirComprobanteSunat(b: SolicitudEmitirComprobante): RespuestaComprobanteSunat =
         call("comprobantes/emitir", HttpMethod.Post, b).body()
+
+    /** Reenvía el XML ya preparado conservando el mismo comprobante y correlativo. */
+    suspend fun reintentarComprobante(idComprobante: Long): RespuestaComprobanteSunat =
+        call("comprobantes/$idComprobante/reenviar", HttpMethod.Post).body()
 
     // --- SPRINT 3 ---
     suspend fun buscarCliente(tipo: String, numero: String): ClienteDto? {
@@ -152,6 +175,9 @@ class PosApi(val client: HttpClient, private val store: LocalStore, private val 
     suspend fun anularPedido(idPedido: Long, b: AnularPedidoRequest) {
         call("pedidos/$idPedido/anular", HttpMethod.Post, b)
     }
+    suspend fun eliminarPedido(idPedido: Long) {
+        call("pedidos/$idPedido", HttpMethod.Delete)
+    }
 
     // Inventario
     suspend fun insumos(): List<InsumoDto> = call("inventario/insumos").body()
@@ -167,6 +193,24 @@ class PosApi(val client: HttpClient, private val store: LocalStore, private val 
     suspend fun reporteVentasPorHora(): List<VentaPorHoraDto> = call("reportes/ventas-por-hora").body()
     suspend fun reportePlatosPopulares(): List<PlatoPopularDto> = call("reportes/platos-populares").body()
     suspend fun auditoriaPedidos(): List<AuditoriaPedidoDto> = call("auditoria/pedidos").body()
+
+    // Administración Mesas (solo ADMINISTRADOR)
+    suspend fun mesasAdmin(): List<Mesa> = call("mesas/administracion?incluirInactivas=true").body()
+    suspend fun crearMesa(b: SolicitudMesaAdmin): Mesa = call("mesas/administracion", HttpMethod.Post, b).body()
+    suspend fun actualizarMesa(idMesa: Long, b: SolicitudMesaAdmin): Mesa = call("mesas/administracion/$idMesa", HttpMethod.Put, b).body()
+    suspend fun desactivarMesa(idMesa: Long) { call("mesas/administracion/$idMesa", HttpMethod.Delete) }
+    suspend fun restaurarMesa(idMesa: Long): Mesa = call("mesas/administracion/$idMesa/restaurar", HttpMethod.Patch).body()
+    suspend fun marcarMesaFueraServicio(idMesa: Long): Mesa = call("mesas/administracion/$idMesa/fuera-servicio", HttpMethod.Patch).body()
+    suspend fun habilitarMesa(idMesa: Long): Mesa = call("mesas/administracion/$idMesa/habilitar", HttpMethod.Patch).body()
+
+    // Administración Menú / Productos (solo ADMINISTRADOR)
+    suspend fun productosAdmin(): List<ProductoAdminDto> = call("menu/administracion/productos?incluirInactivos=true").body()
+    suspend fun categoriasAdmin(): List<CategoriaAdminDto> = call("menu/administracion/categorias?incluirInactivas=false").body()
+    suspend fun estacionesAdmin(): List<EstacionCocinaDto> = call("menu/administracion/estaciones").body()
+    suspend fun crearProductoAdmin(b: SolicitudProductoAdmin): ProductoAdminDto = call("menu/administracion/productos", HttpMethod.Post, b).body()
+    suspend fun actualizarProductoAdmin(idProducto: Long, b: SolicitudProductoAdmin): ProductoAdminDto = call("menu/administracion/productos/$idProducto", HttpMethod.Put, b).body()
+    suspend fun desactivarProductoAdmin(idProducto: Long) { call("menu/administracion/productos/$idProducto", HttpMethod.Delete) }
+    suspend fun restaurarProductoAdmin(idProducto: Long): ProductoAdminDto = call("menu/administracion/productos/$idProducto/restaurar", HttpMethod.Patch).body()
 
     fun websocketUrl(): String =
         store.servidor.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://").trimEnd('/') + "/ws/cocina"

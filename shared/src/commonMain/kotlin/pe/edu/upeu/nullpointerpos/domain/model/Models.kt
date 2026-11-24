@@ -141,6 +141,42 @@ data class CierreCajaInfo(
 )
 
 @Serializable
+data class PagoTurno(
+    val idPago: Long,
+    val idPedido: Long,
+    val metodo: String,
+    val importeCentimos: Long,
+    val importeRecibidoCentimos: Long,
+    val vueltoCentimos: Long,
+    val numeroOperacion: String?,
+    val ultimosDigitos: String?,
+    val estado: String,
+    val fechaCreacion: String
+)
+
+@Serializable
+data class ResumenTurnoCaja(
+    val idTurno: Long,
+    val idCajero: Long,
+    val codigoCajero: String,
+    val estado: String,
+    val montoInicialCentimos: Long,
+    val fechaApertura: String,
+    val fechaCierre: String?,
+    val cantidadPagos: Int,
+    val totalVentasCentimos: Long,
+    val totalEfectivoCentimos: Long,
+    val totalYapeCentimos: Long,
+    val totalPlinCentimos: Long,
+    val totalTarjetaCentimos: Long,
+    val totalDigitalCentimos: Long,
+    val efectivoEsperadoEnCajaCentimos: Long,
+    val montoRealCentimos: Long?,
+    val diferenciaCentimos: Long?,
+    val pagos: List<PagoTurno> = emptyList()
+)
+
+@Serializable
 data class CobroResultado(
     val idPago: Long,
     val idPedido: Long,
@@ -271,11 +307,19 @@ data class AccionPendienteSync(
     val direccion: String = "",
     val telefonoWhatsapp: String? = null,
     val enviarWhatsapp: Boolean = false,
-    val ultimoError: String? = null
+    val ultimoError: String? = null,
+    /** Metadatos locales para reintentos seguros y observables. */
+    val intentos: Int = 0,
+    val proximoIntentoEpochMs: Long = 0L,
+    val creadaEnEpochMs: Long = 0L
 )
 
 @Serializable
 data class SnapshotOffline(
+    /** Versión del formato local para permitir migraciones futuras. */
+    val version: Int = 1,
+    /** Momento de la última captura confirmada por el backend. */
+    val guardadoEnEpochMs: Long = 0L,
     val sesion: Sesion? = null,
     val mesas: List<Mesa> = emptyList(),
     val categorias: List<Categoria> = emptyList(),

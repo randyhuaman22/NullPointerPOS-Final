@@ -459,3 +459,96 @@ data class AuditoriaPedidoDto(
     val usuarioActor: String get() = usuario ?: id_usuario_actor?.content ?: "Sistema"
     val fechaHora: String get() = fecha_creacion ?: fechaHoraAlt ?: ""
 }
+
+@Serializable
+data class PagoTurnoDto(
+    val idPago: Long = 0L,
+    val idPedido: Long = 0L,
+    val metodo: String = "",
+    val importe: JsonPrimitive = JsonPrimitive("0.00"),
+    val importeRecibido: JsonPrimitive? = null,
+    val vuelto: JsonPrimitive? = null,
+    val numeroOperacion: String? = null,
+    val ultimosDigitos: String? = null,
+    val estado: String = "CONFIRMADO",
+    val fechaCreacion: String? = null
+)
+
+@Serializable
+data class ResumenTurnoCajaDto(
+    val idTurno: Long = 0L,
+    val idCajero: Long = 0L,
+    val codigoCajero: String = "",
+    val estado: String = "ABIERTO",
+    val montoInicial: JsonPrimitive = JsonPrimitive("0.00"),
+    val fechaApertura: String? = null,
+    val fechaCierre: String? = null,
+    val cantidadPagos: Int = 0,
+    val totalVentas: JsonPrimitive = JsonPrimitive("0.00"),
+    val totalEfectivo: JsonPrimitive = JsonPrimitive("0.00"),
+    val totalYape: JsonPrimitive = JsonPrimitive("0.00"),
+    val totalPlin: JsonPrimitive = JsonPrimitive("0.00"),
+    val totalTarjeta: JsonPrimitive = JsonPrimitive("0.00"),
+    val totalDigital: JsonPrimitive = JsonPrimitive("0.00"),
+    val efectivoEsperadoEnCaja: JsonPrimitive = JsonPrimitive("0.00"),
+    val montoReal: JsonPrimitive? = null,
+    val diferencia: JsonPrimitive? = null,
+    val pagos: List<PagoTurnoDto> = emptyList()
+)
+
+@Serializable
+data class SolicitudMesaAdmin(
+    val codigoMesa: String,
+    val nombreArea: String,
+    val capacidad: Int
+)
+
+@Serializable
+data class CategoriaAdminDto(
+    val idCategoria: Long = 0L,
+    val nombre: String = "",
+    val areaNegocio: String = "POLLERIA",
+    val activo: Boolean = true
+)
+
+@Serializable
+data class EstacionCocinaDto(
+    val idEstacionCocina: Long = 0L,
+    val nombre: String = "",
+    val activo: Boolean = true
+)
+
+@Serializable
+data class ProductoAdminDto(
+    val idProducto: Long = 0L,
+    val idCategoria: Long = 0L,
+    val categoria: String = "",
+    val areaNegocio: String = "",
+    val idEstacionCocina: Long = 0L,
+    val estacionCocina: String = "",
+    val codigoProducto: String? = null,
+    val nombre: String = "",
+    val descripcion: String? = null,
+    val urlImagen: String? = null,
+    val precioUnitario: JsonPrimitive = JsonPrimitive("0.00"),
+    val disponible: Boolean = true,
+    val activo: Boolean = true,
+    val tiempoPreparacionMinutos: Int? = 10,
+    val destacado: Boolean = false,
+    val ordenVisualizacion: Int = 0
+)
+
+@Serializable
+data class SolicitudProductoAdmin(
+    val nombre: String,
+    val descripcion: String? = null,
+    val precioUnitario: Double,
+    val idCategoria: Long,
+    val idEstacionCocina: Long,
+    val tiempoPreparacionMinutos: Int = 10,
+    val disponible: Boolean = true,
+    val codigoProducto: String? = null,
+    val urlImagen: String? = null,
+    val destacado: Boolean? = null,
+    val ordenVisualizacion: Int? = null
+)

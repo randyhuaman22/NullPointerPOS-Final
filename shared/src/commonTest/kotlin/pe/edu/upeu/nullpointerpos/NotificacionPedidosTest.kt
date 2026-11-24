@@ -79,6 +79,7 @@ private class FakePosRepo : PosRepository {
     override suspend fun cierreCaja(idTurno: Long, efectivoReal: Double, motivo: String) = error("no usado")
     override suspend fun simularTarjeta(solicitud: SolicitudSimularTarjeta): RespuestaSimuladorTarjeta = error("no usado")
     override suspend fun emitirComprobanteSunat(solicitud: SolicitudEmitirComprobante): RespuestaComprobanteSunat = error("no usado")
+    override suspend fun reintentarComprobante(idComprobante: Long): RespuestaComprobanteSunat = error("no usado")
     override suspend fun buscarCliente(tipo: String, numero: String): ClienteDoc? = null
     override suspend fun guardarCliente(cliente: ClienteDoc) {}
     override suspend fun ticketWhatsApp(idPedido: Long, telefono: String, idTurno: Long): RespuestaTicketWhatsAppDto = error("no usado")

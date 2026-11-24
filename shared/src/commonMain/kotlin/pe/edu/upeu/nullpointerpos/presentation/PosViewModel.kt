@@ -199,8 +199,18 @@ class PosViewModel(
 
     private fun actualizarColaSync(nuevaCola: List<AccionPendienteSync>) {
         val codigo = _state.value.sesion?.usuario?.codigoTrabajador ?: return
-        store.guardarColaSync(codigo, nuevaCola)
-        _state.update { aplicarColaSobreEstado(it, nuevaCola) }
+        val ahora = Clock.System.now().toEpochMilliseconds()
+        val normalizada = nuevaCola.map {
+            if (it.creadaEnEpochMs > 0L) it else it.copy(creadaEnEpochMs = ahora)
+        }
+        store.guardarColaSync(codigo, normalizada)
+        _state.update { aplicarColaSobreEstado(it, normalizada) }
+    }
+
+    private fun proximoIntento(accion: AccionPendienteSync, ahora: Long): Long {
+        val intento = (accion.intentos + 1).coerceAtMost(8)
+        val espera = (30_000L * (1L shl (intento - 1))).coerceAtMost(15L * 60L * 1000L)
+        return ahora + espera
     }
 
     fun descartarAccionSync(idLocal: String) {
@@ -243,7 +253,7 @@ class PosViewModel(
             }
             val url = Url(raw)
             require(url.protocol.name in listOf("http", "https") && url.host.isNotBlank()) {
-                "Usa el formato: http://10.40.79.37:8080"
+                "Usa el formato: http://192.168.1.10:8080"
             }
             store.servidor = raw
             _state.update { it.copy(servidor = raw, error = null, mensaje = "Servidor guardado: $raw") }
@@ -291,10 +301,8 @@ class PosViewModel(
             recargarSegunPermisos(incluirReportes = true)
         } catch (e: Exception) {
             val cached = store.ultimaSesion()
-            if (esErrorDeConexion(e) && cached != null &&
-                cached.usuario.codigoTrabajador.equals(cod, ignoreCase = true) &&
-                store.verificarPinOffline(cod, p)
-            ) {
+            val mismaCuenta = cached?.usuario?.codigoTrabajador.equals(cod, ignoreCase = true)
+            if (esErrorDeConexion(e) && cached != null && mismaCuenta && store.sesionOfflineVigente(cod, p)) {
                 session.token = cached.token
                 val usr = cached.usuario.codigoTrabajador
                 val cache = store.cache(usr)
@@ -321,8 +329,17 @@ class PosViewModel(
                     ),
                     cola
                 )
-                _state.value = offlineState
+                val avisoCache = if (store.cacheEstaDesactualizada(usr)) {
+                    " Los datos locales tienen más de 12 horas; actualízalos al recuperar la red."
+                } else ""
+                _state.value = offlineState.copy(
+                    mensaje = "Sin conexión · Modo Offline activo con datos guardados.$avisoCache"
+                )
                 iniciarMonitorRedYEventos()
+            } else if (esErrorDeConexion(e) && cached != null && mismaCuenta) {
+                throw IllegalArgumentException(
+                    "La sesión offline expiró o el PIN no coincide. Conéctate al servidor e inicia sesión nuevamente."
+                )
             } else {
                 throw e
             }
@@ -666,11 +683,30 @@ class PosViewModel(
 
     fun observaciones(texto: String) = cambio { it.copy(observaciones = texto.take(1000)) }
 
-    fun descartarLocal() {
-        val b = _state.value.borrador ?: return; val s = _state.value; val codigo = s.sesion?.usuario?.codigoTrabajador ?: return
-        val lista = s.borradores.filterNot { it.idMesa == b.idMesa }
+    fun descartarLocal() = task {
+        val b = _state.value.borrador ?: return@task
+        val s = _state.value
+        val codigo = s.sesion?.usuario?.codigoTrabajador ?: return@task
+
+        // Un borrador que ya fue guardado tiene un pedido real en el servidor.
+        // Antes solo se borraba la copia local y, al volver a entrar a la mesa,
+        // el pedido BORRADOR reaparecía desde pedidos/salon-activos.
+        if (b.idPedido != null && b.idPedido > 0) {
+            require(s.puedeAdmin) { "Solo el administrador puede eliminar un pedido guardado." }
+            repo.eliminarPedido(b.idPedido)
+            liberarMesaYLimpiarPedido(b.idPedido, b.idMesa)
+            cargarSalon()
+            _state.update { it.copy(mensaje = "Pedido borrador eliminado correctamente") }
+            return@task
+        }
+
+        limpiarBorradorLocal(b, codigo, "Borrador local descartado")
+    }
+
+    private fun limpiarBorradorLocal(b: Borrador, codigo: String, mensaje: String? = null) {
+        val lista = _state.value.borradores.filterNot { it.idMesa == b.idMesa }
         store.guardar(codigo, lista)
-        _state.update { it.copy(borrador = Borrador(b.idMesa), pedido = null, borradores = lista, mensaje = "Borrador local descartado") }
+        _state.update { it.copy(borrador = Borrador(b.idMesa), pedido = null, borradores = lista, mensaje = mensaje) }
     }
 
     private suspend fun guardar(): Pedido {
@@ -801,7 +837,10 @@ class PosViewModel(
         val p = _state.value.pedido ?: error("No hay pedido guardado para trasladar.")
         require(p.idPedido > 0) { "Sincroniza el pedido antes de trasladarlo a otra mesa." }
         repo.trasladar(p.idPedido, destino, motivo)
-        descartarLocal()
+        val s = _state.value
+        val b = s.borrador
+        val codigo = s.sesion?.usuario?.codigoTrabajador
+        if (b != null && codigo != null) limpiarBorradorLocal(b, codigo)
         cargarSalon()
         _state.update { it.copy(pagina = "Salón", mensaje = "Comanda trasladada a nueva mesa") }
     }
@@ -1044,7 +1083,7 @@ class PosViewModel(
 
     fun sincronizarAhora() {
         viewModelScope.launch {
-            val cant = sincronizarPendientes(silencioso = false)
+            val cant = sincronizarPendientes(silencioso = false, forzar = true)
             recargarSegunPermisos()
             if (cant == 0 && _state.value.colaSync.isEmpty() && _state.value.conectadoServidor) {
                 _state.update { it.copy(mensaje = "Todo está sincronizado al día.") }
@@ -1052,7 +1091,7 @@ class PosViewModel(
         }
     }
 
-    suspend fun sincronizarPendientes(silencioso: Boolean = false): Int = syncLock.withLock {
+    suspend fun sincronizarPendientes(silencioso: Boolean = false, forzar: Boolean = false): Int = syncLock.withLock {
         val colaOriginal = _state.value.colaSync
         if (colaOriginal.isEmpty()) return 0
         val usr = _state.value.sesion?.usuario?.codigoTrabajador ?: return 0
@@ -1063,7 +1102,8 @@ class PosViewModel(
         var cortoRed = false
 
         try {
-            val iter = colaOriginal.toList()
+            val ahora = Clock.System.now().toEpochMilliseconds()
+            val iter = colaOriginal.filter { forzar || it.proximoIntentoEpochMs <= ahora }
             for (accion in iter) {
                 try {
                     when (accion.tipo) {
@@ -1155,15 +1195,20 @@ class PosViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    val ahoraError = Clock.System.now().toEpochMilliseconds()
+                    val idx = pendientesRestantes.indexOfFirst { it.idLocal == accion.idLocal }
+                    if (idx >= 0) {
+                        pendientesRestantes[idx] = pendientesRestantes[idx].copy(
+                            intentos = accion.intentos + 1,
+                            proximoIntentoEpochMs = proximoIntento(accion, ahoraError),
+                            ultimoError = e.message ?: "Error al sincronizar"
+                        )
+                    }
                     if (esErrorDeConexion(e)) {
                         cortoRed = true
                         _state.update { it.copy(conectadoServidor = false) }
                         break
                     } else {
-                        val idx = pendientesRestantes.indexOfFirst { it.idLocal == accion.idLocal }
-                        if (idx >= 0) {
-                            pendientesRestantes[idx] = pendientesRestantes[idx].copy(ultimoError = e.message ?: "Error al sincronizar")
-                        }
                         _state.update { it.copy(error = "Conflicto al sincronizar (${accion.descripcion}): ${e.message}") }
                     }
                 }
@@ -1195,7 +1240,16 @@ class PosViewModel(
     private suspend fun cargarTurnoCaja() {
         runCatching {
             val turno = repo.turnoAbierto()
-            _state.update { it.copy(conectadoServidor = true, turnoCaja = if (turno != null && turno.estado == "ABIERTO") turno else null) }
+            val resumenActual = runCatching { repo.resumenTurnoActual() }.getOrNull()
+            val turnos = runCatching { repo.turnosCaja() }.getOrDefault(_state.value.turnosCaja)
+            _state.update {
+                it.copy(
+                    conectadoServidor = true,
+                    turnoCaja = if (turno != null && turno.estado == "ABIERTO") turno else null,
+                    resumenTurnoActual = resumenActual,
+                    turnosCaja = turnos
+                )
+            }
             guardarSnapshotActual()
         }.onFailure { e ->
             if (e is CancellationException) throw e
@@ -1455,6 +1509,22 @@ class PosViewModel(
         val t = _state.value.turnoCaja ?: error("No hay turno abierto para cerrar.")
         val res = repo.cierreCaja(t.idTurno, efectivoReal, motivo.ifBlank { "CIERRE NORMAL" })
         _state.update { it.copy(turnoCaja = null, cierreInfo = res, mensaje = "Turno de caja #${t.idTurno} cerrado exitosamente con arqueo.") }
+        cargarCajaDatos()
+        if (_state.value.puedeReportes) cargarReportes()
+    }
+
+    fun cerrarTurnoPorId(idTurno: Long, efectivoReal: Double, motivo: String) = task {
+        val res = repo.cerrarTurnoPorId(idTurno, efectivoReal, motivo.ifBlank { "CIERRE NORMAL" })
+        _state.update { s ->
+            val esTurnoPropio = s.turnoCaja?.idTurno == idTurno
+            s.copy(
+                turnoCaja = if (esTurnoPropio) null else s.turnoCaja,
+                cierreInfo = res,
+                mensaje = "Turno de caja #$idTurno cerrado exitosamente con arqueo."
+            )
+        }
+        cargarCajaDatos()
+        if (_state.value.puedeReportes) cargarReportes()
     }
 
     fun simularPagoTarjeta(
@@ -1549,7 +1619,16 @@ class PosViewModel(
     }
 
     fun recuperarComprobante(solicitud: pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudEmitirComprobante) = task {
-        val respuesta = repo.emitirComprobanteSunat(solicitud)
+        // El endpoint de emisión es idempotente y devuelve el CPE existente.
+        // Si ese CPE quedó PENDIENTE, el reenvío debe usar la ruta específica
+        // para volver a enviar el XML sin crear otro correlativo.
+        val emitido = repo.emitirComprobanteSunat(solicitud)
+        val respuesta = if (
+            emitido.idComprobante > 0L &&
+            emitido.estadoFinal.contains("PENDIENTE", ignoreCase = true)
+        ) {
+            repo.reintentarComprobante(emitido.idComprobante)
+        } else emitido
         actualizarEmisionPendiente(solicitud, respuesta)
         _state.update { it.copy(comprobanteEmitido = respuesta, mensaje = "Comprobante ${respuesta.numeroFinal}: ${respuesta.estadoFinal}") }
     }
@@ -1740,7 +1819,16 @@ class PosViewModel(
             val platos = repo.reportePlatosPopulares()
             val auditoria = repo.auditoriaPedidos()
             val usuarios = runCatching { repo.usuarios() }.getOrDefault(_state.value.usuarios)
-            _state.update { it.copy(ventasPorHora = ventas, platosPopulares = platos, auditoria = auditoria, usuarios = usuarios) }
+            val turnos = runCatching { repo.turnosCaja() }.getOrDefault(_state.value.turnosCaja)
+            _state.update {
+                it.copy(
+                    ventasPorHora = ventas,
+                    platosPopulares = platos,
+                    auditoria = auditoria,
+                    usuarios = usuarios,
+                    turnosCaja = turnos
+                )
+            }
         }.onFailure { e ->
             _state.update { it.copy(error = "Reportes: ${e.message}") }
         }
@@ -1754,9 +1842,130 @@ class PosViewModel(
     }
 
     fun activar(cuenta: Cuenta) = task {
-        repo.activarUsuario(cuenta.idUsuario, !cuenta.activo)
+        if (cuenta.activo) repo.eliminarUsuario(cuenta.idUsuario)
+        else repo.activarUsuario(cuenta.idUsuario, true)
         _state.update { it.copy(mensaje = "Estado de ${cuenta.nombreCompleto} actualizado") }
         val u = repo.usuarios()
         _state.update { it.copy(usuarios = u) }
+    }
+
+    // --- ADMINISTRACIÓN DE MESAS Y MENÚ (SOLO ADMINISTRADOR) ---
+    fun cargarMesasAdmin() = task {
+        if (!_state.value.puedeAdmin) return@task
+        val lista = repo.mesasAdmin()
+        _state.update { it.copy(mesasAdmin = lista) }
+    }
+
+    fun crearMesaAdmin(codigo: String, area: String, capacidad: Int) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede crear mesas." }
+        repo.crearMesa(codigo.trim().uppercase(), area.trim(), capacidad)
+        _state.update { it.copy(mensaje = "Mesa $codigo creada") }
+        cargarSalon()
+        _state.update { it.copy(mesasAdmin = repo.mesasAdmin()) }
+    }
+
+    fun actualizarMesaAdmin(idMesa: Long, codigo: String, area: String, capacidad: Int) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede editar mesas." }
+        repo.actualizarMesa(idMesa, codigo.trim().uppercase(), area.trim(), capacidad)
+        _state.update { it.copy(mensaje = "Mesa $codigo actualizada") }
+        cargarSalon()
+        _state.update { it.copy(mesasAdmin = repo.mesasAdmin()) }
+    }
+
+    fun desactivarMesaAdmin(idMesa: Long) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede desactivar mesas." }
+        repo.desactivarMesa(idMesa)
+        _state.update { it.copy(mensaje = "Mesa desactivada (inactiva)") }
+        cargarSalon()
+        _state.update { it.copy(mesasAdmin = repo.mesasAdmin()) }
+    }
+
+    fun restaurarMesaAdmin(idMesa: Long) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede restaurar mesas." }
+        repo.restaurarMesa(idMesa)
+        _state.update { it.copy(mensaje = "Mesa restaurada (activa)") }
+        cargarSalon()
+        _state.update { it.copy(mesasAdmin = repo.mesasAdmin()) }
+    }
+
+    fun fueraServicioMesaAdmin(idMesa: Long) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede cambiar estado de mesas." }
+        repo.marcarMesaFueraServicio(idMesa)
+        _state.update { it.copy(mensaje = "Mesa marcada fuera de servicio") }
+        cargarSalon()
+        _state.update { it.copy(mesasAdmin = repo.mesasAdmin()) }
+    }
+
+    fun habilitarMesaAdmin(idMesa: Long) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede habilitar mesas." }
+        repo.habilitarMesa(idMesa)
+        _state.update { it.copy(mensaje = "Mesa habilitada") }
+        cargarSalon()
+        _state.update { it.copy(mesasAdmin = repo.mesasAdmin()) }
+    }
+
+    fun cargarMenuAdmin() = task {
+        if (!_state.value.puedeAdmin) return@task
+        val prods = repo.productosAdmin()
+        val cats = repo.categoriasAdmin()
+        val ests = repo.estacionesAdmin()
+        _state.update { it.copy(productosAdmin = prods, categoriasAdmin = cats, estacionesAdmin = ests) }
+    }
+
+    fun crearProductoAdmin(nombre: String, descripcion: String, precio: Double, idCategoria: Long, idEstacion: Long, tiempo: Int) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede agregar platos." }
+        repo.crearProductoAdmin(
+            pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudProductoAdmin(
+                nombre = nombre.trim(),
+                descripcion = descripcion.trim().ifBlank { null },
+                precioUnitario = precio,
+                idCategoria = idCategoria,
+                idEstacionCocina = idEstacion,
+                tiempoPreparacionMinutos = tiempo,
+                disponible = true
+            )
+        )
+        _state.update { it.copy(mensaje = "Plato $nombre agregado al menú") }
+        cargarSalon()
+        _state.update { it.copy(productosAdmin = repo.productosAdmin()) }
+    }
+
+    fun actualizarProductoAdmin(idProducto: Long, nombre: String, descripcion: String, precio: Double, idCategoria: Long, idEstacion: Long, tiempo: Int, disponible: Boolean, codigoProducto: String? = null, urlImagen: String? = null, destacado: Boolean? = null, ordenVisualizacion: Int? = null) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede editar platos." }
+        repo.actualizarProductoAdmin(
+            idProducto,
+            pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudProductoAdmin(
+                nombre = nombre.trim(),
+                descripcion = descripcion.trim().ifBlank { null },
+                precioUnitario = precio,
+                idCategoria = idCategoria,
+                idEstacionCocina = idEstacion,
+                tiempoPreparacionMinutos = tiempo,
+                disponible = disponible,
+                codigoProducto = codigoProducto,
+                urlImagen = urlImagen,
+                destacado = destacado,
+                ordenVisualizacion = ordenVisualizacion
+            )
+        )
+        _state.update { it.copy(mensaje = "Plato $nombre actualizado") }
+        cargarSalon()
+        _state.update { it.copy(productosAdmin = repo.productosAdmin()) }
+    }
+
+    fun desactivarProductoAdmin(idProducto: Long) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede desactivar platos." }
+        repo.desactivarProductoAdmin(idProducto)
+        _state.update { it.copy(mensaje = "Plato cambiado a inactivo") }
+        cargarSalon()
+        _state.update { it.copy(productosAdmin = repo.productosAdmin()) }
+    }
+
+    fun restaurarProductoAdmin(idProducto: Long) = task {
+        require(_state.value.puedeAdmin) { "Solo el administrador puede restaurar platos." }
+        repo.restaurarProductoAdmin(idProducto)
+        _state.update { it.copy(mensaje = "Plato restaurado (activo)") }
+        cargarSalon()
+        _state.update { it.copy(productosAdmin = repo.productosAdmin()) }
     }
 }

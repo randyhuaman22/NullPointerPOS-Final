@@ -12,6 +12,7 @@ import pe.edu.upeu.nullpointerpos.data.local.LocalStore
 import pe.edu.upeu.nullpointerpos.data.mapper.*
 import pe.edu.upeu.nullpointerpos.data.remote.*
 import pe.edu.upeu.nullpointerpos.data.remote.dto.*
+import pe.edu.upeu.nullpointerpos.domain.model.*
 import pe.edu.upeu.nullpointerpos.domain.repository.FalloApi
 import pe.edu.upeu.nullpointerpos.platform.Preferencias
 import kotlin.test.*
@@ -27,6 +28,22 @@ class ContratoApiTest {
         assertEquals(1L, centimos("0.01"))
         assertEquals(100L, centimos("1"))
         assertFailsWith<IllegalArgumentException> { centimos("1.999") }
+    }
+
+    @Test fun offlineExpiraSesionYConservaMetadatosDeCola() {
+        val store = LocalStore(prefs).apply { servidor = "http://localhost:8080" }
+        val sesion = Sesion("jwt-offline", Usuario(7L, "MOZ001", "Mozo", "MOZO"))
+        store.guardarUltimaSesion(sesion, store.huellaOffline("MOZ001", "1234"))
+
+        assertTrue(store.sesionOfflineVigente("MOZ001", "1234"))
+        prefs.data["sesion_guardada:http://localhost:8080"] = "0"
+        assertFalse(store.sesionOfflineVigente("MOZ001", "1234"))
+
+        store.guardarColaSync(
+            "MOZ001",
+            listOf(AccionPendienteSync("local-1", TipoAccionSync.ENVIAR_PEDIDO_MOZO, "idem-1", "Pedido offline"))
+        )
+        assertTrue(store.colaSync("MOZ001").single().creadaEnEpochMs > 0L)
     }
     @Test fun loginUsaContratoReal() = runTest {
         val engine = MockEngine { request ->

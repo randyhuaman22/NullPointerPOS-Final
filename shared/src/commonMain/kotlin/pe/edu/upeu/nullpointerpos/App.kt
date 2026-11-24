@@ -6,6 +6,8 @@ package pe.edu.upeu.nullpointerpos
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -393,6 +395,29 @@ private fun Notice(text: String, error: Boolean = false, onClose: (() -> Unit)? 
     }
 }
 
+/** Evita repetir en varias tarjetas el mismo aviso que ya resume la cola offline. */
+private fun esAvisoOfflineDuplicado(texto: String): Boolean {
+    val normalizado = texto.lowercase()
+    return normalizado.contains("sin conexión") ||
+        normalizado.contains("por sincronizar") ||
+        normalizado.contains("pendiente") && normalizado.contains("red")
+}
+
+/** Traduce errores técnicos de red a un mensaje útil sin exponer URLs internas. */
+private fun mensajeSyncVisible(texto: String?): String? {
+    val limpio = texto?.trim().orEmpty()
+    if (limpio.isBlank()) return null
+    val normalizado = limpio.lowercase()
+    return when {
+        normalizado.contains("timeout") || normalizado.contains("time out") ->
+            "Tiempo de espera agotado. Revisa la conexión y vuelve a sincronizar."
+        normalizado.contains("http://") || normalizado.contains("https://") || normalizado.contains("url=") ->
+            "No se pudo conectar con el servidor. Revisa la red y vuelve a sincronizar."
+        limpio.length > 140 -> limpio.take(137).trimEnd() + "…"
+        else -> limpio
+    }
+}
+
 @Composable
 private fun Heading(title: String, subtitle: String, modifier: Modifier = Modifier) {
     val c = LocalColores.current
@@ -487,8 +512,6 @@ private fun Login(s: PosUiState, vm: PosViewModel) {
     var codigo by rememberSaveable { mutableStateOf("") }
     var pin by rememberSaveable { mutableStateOf("") }
     var mostrarPin by rememberSaveable { mutableStateOf(false) }
-    var modalServidor by rememberSaveable { mutableStateOf(false) }
-    var servidorTemp by rememberSaveable(s.servidor) { mutableStateOf(s.servidor) }
 
     Box(
         Modifier
@@ -497,7 +520,7 @@ private fun Login(s: PosUiState, vm: PosViewModel) {
             .background(c.fondo),
         contentAlignment = Alignment.Center
     ) {
-        // Barra superior sutil de controles (Modo Oscuro & Servidor engranaje discreto)
+        // Barra superior sutil (Modo Oscuro)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -512,14 +535,6 @@ private fun Login(s: PosUiState, vm: PosViewModel) {
                     contentDescription = "Alternar Modo Oscuro",
                     tint = if (s.modoOscuro) AmbarDorado else Borgona,
                     modifier = Modifier.size(24.dp)
-                )
-            }
-            IconButton(onClick = { modalServidor = true }) {
-                Icon(
-                    Icons.Default.Settings,
-                    contentDescription = "Ajustes de red",
-                    tint = c.textoSecundario.copy(alpha = 0.6f),
-                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -652,33 +667,6 @@ private fun Login(s: PosUiState, vm: PosViewModel) {
 
             Spacer(Modifier.height(4.dp))
 
-            // Indicador y botón rápido de Conexión de Red (IP del Servidor)
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().clickable {
-                    servidorTemp = s.servidor
-                    modalServidor = true
-                }
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(shape = CircleShape, color = VerdeEsmeralda, modifier = Modifier.size(8.dp)) {}
-                        Text("Servidor:", fontSize = 11.sp, color = c.textoSecundario)
-                        Text(s.servidor, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.textoPrincipal)
-                    }
-                    Text("Cambiar IP", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.acento)
-                }
-            }
-
             // 3. Botón Principal de Ingreso al Turno
             Button(
                 onClick = { vm.login(codigo, pin); pin = "" },
@@ -714,47 +702,6 @@ private fun Login(s: PosUiState, vm: PosViewModel) {
             )
         }
     }
-
-    // Modal discreto de ajuste de conexión (solo visible si se presiona el engranaje)
-    if (modalServidor) {
-        AlertDialog(
-            onDismissRequest = { modalServidor = false },
-            shape = RoundedCornerShape(16.dp),
-            title = { Text("Conexión de Red", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Dirección URL del servidor:", style = MaterialTheme.typography.bodySmall, color = c.textoSecundario)
-                    OutlinedTextField(
-                        value = servidorTemp,
-                        onValueChange = { servidorTemp = it },
-                        label = { Text("Servidor") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SuggestionChip(onClick = { servidorTemp = "http://10.40.79.37:8080" }, label = { Text("Wi-Fi Laptop (10.40.79.37)") })
-                        SuggestionChip(onClick = { servidorTemp = "http://localhost:8080" }, label = { Text("USB Cable (localhost)") })
-                        SuggestionChip(onClick = { servidorTemp = "http://192.168.1.6:8080" }, label = { Text("Wi-Fi Casa (192.168.1.6)") })
-                        SuggestionChip(onClick = { servidorTemp = "http://10.0.2.2:8080" }, label = { Text("Emulador (10.0.2.2)") })
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        vm.configurarServidor(servidorTemp)
-                        modalServidor = false
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) { Text("Guardar") }
-            },
-            dismissButton = {
-                TextButton(onClick = { modalServidor = false }) { Text("Cancelar") }
-            }
-        )
-    }
 }
 
 // -------------------------------------------------------------
@@ -786,6 +733,7 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
             add(Triple("Reportes", Icons.Default.BarChart, "Ventas y auditoría"))
         }
         if (s.puedeAdmin) {
+            add(Triple("Menú", Icons.Default.RestaurantMenu, "Platos y precios"))
             add(Triple("Usuarios", Icons.Default.People, "Personal y roles"))
         }
         add(Triple("Cuenta", Icons.Default.AccountCircle, "Mi perfil"))
@@ -1026,7 +974,7 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
                     ) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(if (s.conectadoServidor) VerdeEsmeralda else RojoCoral))
                         Text(
-                            s.servidor.ifBlank { "http://10.40.79.37:8080" },
+                            if (s.conectadoServidor) "Conectado en línea" else "Sin conexión (Offline)",
                             style = MaterialTheme.typography.labelSmall,
                             color = LocalColores.current.textoSecundario,
                             maxLines = 1,
@@ -1151,7 +1099,11 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(
-                                    if (!s.conectadoServidor) Icons.Default.CloudOff else Icons.Default.CloudUpload,
+                                    when {
+                                        !s.conectadoServidor -> Icons.Default.CloudOff
+                                        tieneErrorSync -> Icons.Default.ErrorOutline
+                                        else -> Icons.Default.CloudUpload
+                                    },
                                     null,
                                     tint = fgSync,
                                     modifier = Modifier.size(18.dp)
@@ -1160,10 +1112,13 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
                                     val tituloSync = when {
                                         s.sincronizandoCola -> "Sincronizando (${s.colaSync.size} pendientes)..."
                                         !s.conectadoServidor -> "Sin conexión · ${s.colaSync.size} pendientes"
+                                        tieneErrorSync -> "Sincronización pendiente · ${s.colaSync.size}"
                                         else -> "Conexión lista · ${s.colaSync.size} por sincronizar"
                                     }
                                     Text(tituloSync, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge.tabular(), color = fgSync)
-                                    val subtituloSync = s.colaSync.firstOrNull { !it.ultimoError.isNullOrBlank() }?.ultimoError
+                                    val subtituloSync = mensajeSyncVisible(
+                                        s.colaSync.firstOrNull { !it.ultimoError.isNullOrBlank() }?.ultimoError
+                                    )
                                         ?: if (!s.conectadoServidor) "Pedidos y cambios guardados localmente; se enviarán al volver la red."
                                         else "Pulsa Sincronizar o espera un momento para actualizar los roles."
                                     Text(subtituloSync, fontSize = 10.sp, color = cSync.textoSecundario, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1175,7 +1130,7 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
                                     if (s.sincronizandoCola) {
                                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = fgSync)
                                     } else {
-                                        Text("Sincronizar", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, color = fgSync)
+                                        Text(if (tieneErrorSync) "Reintentar" else "Sincronizar", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, color = fgSync)
                                     }
                                 }
                             }
@@ -1189,13 +1144,18 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
                         }
                     }
                 }
+                val hayConflictoSync = s.colaSync.any { !it.ultimoError.isNullOrBlank() }
+                val mensajeVisible = s.mensaje
+                    ?.takeUnless { s.pagina == "Comanda" }
+                    ?.takeUnless { s.colaSync.isNotEmpty() && esAvisoOfflineDuplicado(it) }
+                    ?.takeUnless { hayConflictoSync }
                 AnimatedVisibility(
-                    visible = s.error != null || s.mensaje != null,
+                    visible = s.error != null || mensajeVisible != null,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Notice(s.error ?: s.mensaje.orEmpty(), s.error != null, vm::limpiarAvisos)
+                        Notice(s.error ?: mensajeVisible.orEmpty(), s.error != null, vm::limpiarAvisos)
                     }
                 }
                 AnimatedVisibility(
@@ -1340,6 +1300,7 @@ private fun Shell(s: PosUiState, vm: PosViewModel) {
                             "Caja" -> CajaScreen(s, vm)
                             "Almacén", "Stock" -> AlmacenScreen(s, vm)
                             "Reportes" -> ReportesScreen(s, vm)
+                            "Menú" -> MenuAdminScreen(s, vm)
                             "Usuarios" -> Usuarios(s, vm)
                             else -> Cuenta(s, vm)
                         }
@@ -1360,6 +1321,15 @@ private fun Salon(s: PosUiState, vm: PosViewModel) {
     val acento = if (s.modoOscuro) AmbarDorado else Borgona
     var filtro by rememberSaveable { mutableStateOf("Todas") }
     var area by rememberSaveable { mutableStateOf("Todo el Salón") }
+    var buscarMesa by rememberSaveable { mutableStateOf("") }
+    var mostrarBusquedaMesa by rememberSaveable { mutableStateOf(false) }
+    var modoAdminMesas by rememberSaveable { mutableStateOf(false) }
+    var nuevaMesaModal by remember { mutableStateOf(false) }
+    var editarMesaObj by remember { mutableStateOf<Mesa?>(null) }
+
+    LaunchedEffect(s.puedeAdmin, modoAdminMesas) {
+        if (s.puedeAdmin && modoAdminMesas) vm.cargarMesasAdmin()
+    }
 
     val totalLibres by animateIntAsState(s.mesas.count { it.estado == "LIBRE" }, label = "libres")
     val totalOcupadas by animateIntAsState(s.mesas.count { it.estado == "OCUPADA" }, label = "ocupadas")
@@ -1383,7 +1353,7 @@ private fun Salon(s: PosUiState, vm: PosViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             EstadoPill(
-                texto = if (s.socketConectado) "WebSocket En Vivo · Sincronizado" else "Conectado a ${s.servidor.removePrefix("http://").removePrefix("https://")}",
+                texto = if (s.socketConectado) "WebSocket En Vivo · Sincronizado" else "Conectado",
                 colorContenido = c.textoPrincipal,
                 colorFondo = MaterialTheme.colorScheme.surface,
                 borde = if (s.socketConectado) c.verde.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant,
@@ -1405,6 +1375,19 @@ private fun Salon(s: PosUiState, vm: PosViewModel) {
                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(14.dp), tint = acento)
                     Text("Sincronizar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = acento, maxLines = 1, softWrap = false)
                 }
+            }
+            IconButton(
+                onClick = {
+                    mostrarBusquedaMesa = !mostrarBusquedaMesa
+                    if (!mostrarBusquedaMesa) buscarMesa = ""
+                },
+                enabled = !s.busy
+            ) {
+                Icon(
+                    if (mostrarBusquedaMesa) Icons.Default.Close else Icons.Default.Search,
+                    contentDescription = if (mostrarBusquedaMesa) "Cerrar búsqueda" else "Buscar mesa",
+                    tint = acento
+                )
             }
         }
 
@@ -1517,9 +1500,60 @@ private fun Salon(s: PosUiState, vm: PosViewModel) {
             }
         }
 
-        val mesasFiltradas = s.mesas.filter {
-            (area == "Todo el Salón" || it.nombreArea == area) &&
-            (filtro == "Todas" || it.estado == if (filtro == "Libres") "LIBRE" else "OCUPADA")
+        AnimatedVisibility(
+            visible = mostrarBusquedaMesa,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            OutlinedTextField(
+                value = buscarMesa,
+                onValueChange = { buscarMesa = it },
+                label = { Text("Buscar mesa (ej. 1, 2, 3)") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = {
+                    if (buscarMesa.isNotBlank()) {
+                        IconButton(onClick = { buscarMesa = "" }) {
+                            Icon(Icons.Default.Clear, "Limpiar búsqueda")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (s.puedeAdmin) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { nuevaMesaModal = true },
+                    enabled = !s.busy,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Nueva Mesa", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { modoAdminMesas = !modoAdminMesas },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(if (modoAdminMesas) Icons.Default.Visibility else Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (modoAdminMesas) "Vista Salón" else "Administrar Mesas", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        val fuenteMesas = if (s.puedeAdmin && modoAdminMesas && s.mesasAdmin.isNotEmpty()) s.mesasAdmin else s.mesas
+        val qMesa = buscarMesa.trim().lowercase().removePrefix("mesa").trim()
+        val mesasFiltradas = fuenteMesas.filter { m ->
+            (area == "Todo el Salón" || m.nombreArea == area) &&
+            (filtro == "Todas" || m.estado == if (filtro == "Libres") "LIBRE" else "OCUPADA") &&
+            (qMesa.isBlank() || m.codigoMesa.lowercase().contains(qMesa))
         }
 
         if (mesasFiltradas.isEmpty()) {
@@ -1752,12 +1786,78 @@ private fun Salon(s: PosUiState, vm: PosViewModel) {
                                         softWrap = false
                                     )
                                 }
+
+                                if (s.puedeAdmin && modoAdminMesas) {
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            OutlinedButton(
+                                                onClick = { editarMesaObj = mesa },
+                                                enabled = !s.busy,
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                                modifier = Modifier.weight(1f).height(32.dp)
+                                            ) { Text("Editar", fontSize = 10.sp, maxLines = 1, softWrap = false) }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (mesa.estado == "FUERA_SERVICIO") vm.habilitarMesaAdmin(mesa.idMesa)
+                                                    else vm.fueraServicioMesaAdmin(mesa.idMesa)
+                                                },
+                                                enabled = !s.busy,
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                                modifier = Modifier.weight(1f).height(32.dp)
+                                            ) { Text(if (mesa.estado == "FUERA_SERVICIO") "Habilitar" else "Pausar", fontSize = 10.sp, maxLines = 1, softWrap = false) }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (mesa.activo) vm.desactivarMesaAdmin(mesa.idMesa)
+                                                else vm.restaurarMesaAdmin(mesa.idMesa)
+                                            },
+                                            enabled = !s.busy,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, if (mesa.activo) RojoCoral.copy(alpha = 0.5f) else c.verde.copy(alpha = 0.5f)),
+                                            contentPadding = PaddingValues(horizontal = 4.dp),
+                                            modifier = Modifier.fillMaxWidth().height(32.dp)
+                                        ) { Text(if (mesa.activo) "Inactivar mesa" else "Activar mesa", fontSize = 10.sp, maxLines = 1, softWrap = false, color = if (mesa.activo) RojoCoral else c.verde) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (nuevaMesaModal || editarMesaObj != null) {
+        val editM = editarMesaObj
+        var codM by remember(editM) { mutableStateOf(editM?.codigoMesa ?: "") }
+        var areaM by remember(editM) { mutableStateOf(editM?.nombreArea ?: "SALON") }
+        var capM by remember(editM) { mutableStateOf(editM?.capacidad?.toString() ?: "4") }
+        AlertDialog(
+            onDismissRequest = { nuevaMesaModal = false; editarMesaObj = null },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text(if (editM == null) "Nueva Mesa" else "Editar Mesa ${editM.codigoMesa}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = codM, onValueChange = { codM = it }, label = { Text("Número / Código (ej. 1, 2, M1)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = areaM, onValueChange = { areaM = it }, label = { Text("Área (ej. SALON, TERRAZA)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = capM, onValueChange = { capM = it.filter(Char::isDigit) }, label = { Text("Capacidad (personas)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cap = capM.toIntOrNull()?.coerceIn(1, 50) ?: 4
+                        if (editM == null) vm.crearMesaAdmin(codM, areaM, cap)
+                        else vm.actualizarMesaAdmin(editM.idMesa, codM, areaM, cap)
+                        nuevaMesaModal = false; editarMesaObj = null
+                    },
+                    enabled = codM.isNotBlank() && areaM.isNotBlank()
+                ) { Text("Guardar") }
+            },
+            dismissButton = { TextButton(onClick = { nuevaMesaModal = false; editarMesaObj = null }) { Text("Cancelar") } }
+        )
     }
 }
 
@@ -1790,7 +1890,12 @@ private fun Comanda(s: PosUiState, vm: PosViewModel) {
 
     // Si hay un pedido del servidor cargado, usar sus líneas prioritariamente
     val pedidoServidor = s.pedido
-    val lineasVisibles = if (pedidoServidor != null && pedidoServidor.lineas.isNotEmpty()) pedidoServidor.lineas else b.lineas
+    // Mientras la comanda siga editable, la fuente de verdad es el borrador local.
+    // Antes se priorizaban siempre las líneas del servidor y, al quitar un plato,
+    // la pantalla volvía a mostrar la copia antigua del pedido guardado.
+    val lineasVisibles = if (s.editable) b.lineas
+    else if (pedidoServidor != null && pedidoServidor.lineas.isNotEmpty()) pedidoServidor.lineas
+    else b.lineas
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1816,7 +1921,9 @@ private fun Comanda(s: PosUiState, vm: PosViewModel) {
             if (b.creacionIncierta) {
                 Notice("No se pudo confirmar la creación del pedido. Ingresa el ID para recuperarlo antes de continuar.", true)
             }
-            s.modoSoloLecturaAviso?.let { aviso ->
+            s.modoSoloLecturaAviso
+                ?.takeUnless { s.colaSync.isNotEmpty() && esAvisoOfflineDuplicado(it) }
+                ?.let { aviso ->
                 Notice(aviso, false)
             }
 
@@ -2278,14 +2385,17 @@ private fun Comanda(s: PosUiState, vm: PosViewModel) {
                             }
                         }
 
-                        if (b.idPedido == null && !b.creacionIncierta) {
+                        if (!b.creacionIncierta && (b.idPedido == null || s.puedeAdmin)) {
                             item {
                                 TextButton(
                                     onClick = { descartar = true },
                                     enabled = !s.busy,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Descartar borrador local", color = RojoCoral)
+                                    Text(
+                                        if (b.idPedido != null) "Eliminar pedido (administrador)" else "Descartar borrador local",
+                                        color = RojoCoral
+                                    )
                                 }
                             }
                         }
@@ -2424,8 +2534,12 @@ private fun Comanda(s: PosUiState, vm: PosViewModel) {
     }
     if (descartar) {
         Confirmar(
-            "Descartar comanda local",
-            "Se borrarán los platos acumulados en este borrador.",
+            if (b.idPedido != null) "Eliminar pedido guardado" else "Descartar comanda local",
+            if (b.idPedido != null) {
+                "El pedido se anulará en el servidor y la mesa quedará disponible. Esta acción es solo para el administrador."
+            } else {
+                "Se borrarán los platos acumulados en este borrador local."
+            },
             { descartar = false }
         ) {
             descartar = false
@@ -3001,10 +3115,92 @@ private fun CajaScreen(s: PosUiState, vm: PosViewModel) {
     var anularModal by remember { mutableStateOf(false) }
     var motivoAnular by remember { mutableStateOf("") }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    val scopeCaja = rememberCoroutineScope()
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Spacer(Modifier.height(4.dp))
-        Heading("Caja & Facturación Electrónica", "Apertura de turno, boletas, facturas y cobros multicanal")
-        s.colaSync.filter { it.tipo == TipoAccionSync.COBRAR_PEDIDO }.forEach { cobroPend ->
+        Heading("Caja & Facturación Electrónica", "Desliza o cambia de pestaña para ver cobros y ventas del turno")
+
+        PrimaryTabRow(
+            selectedTabIndex = pagerState.currentPage,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = c.acento
+        ) {
+            Tab(
+                selected = pagerState.currentPage == 0,
+                onClick = { scopeCaja.launch { pagerState.animateScrollToPage(0) } },
+                text = { Text("Cobro y Caja", maxLines = 1) }
+            )
+            Tab(
+                selected = pagerState.currentPage == 1,
+                onClick = { scopeCaja.launch { pagerState.animateScrollToPage(1) } },
+                text = {
+                    val totalTexto = s.resumenTurnoActual?.let { " (${dinero(it.totalVentasCentimos)})" }.orEmpty()
+                    Text("Ventas Turno$totalTexto", maxLines = 1)
+                }
+            )
+        }
+
+        HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+            if (page == 1) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp)
+                ) {
+                    val resumen = s.resumenTurnoActual
+                    if (resumen == null) {
+                        item {
+                            Empty(
+                                "Sin ventas de turno registradas",
+                                "Abre un turno de caja para ver el acumulado desde la apertura hasta el cierre."
+                            )
+                        }
+                    } else {
+                        item {
+                            TarjetaResumenTurnoCard(
+                                r = resumen,
+                                mostrarPagosPorDefecto = true,
+                                puedeCerrar = false,
+                                onCerrarClick = {}
+                            )
+                        }
+                    }
+                }
+            } else {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Resumen Financiero Claro: Ingreso del día vs Total Por Cobrar
+                        val ingresoDiaCent = s.resumenTurnoActual?.totalVentasCentimos ?: 0L
+                        val porCobrarCent = s.pendientesCobro.sumOf { it.importeCentimos }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            KpiMetricCard(
+                                etiqueta = "Ingreso del Día",
+                                valor = dinero(ingresoDiaCent),
+                                icono = Icons.Default.Payments,
+                                acentoColor = c.verde,
+                                acentoFondo = c.verdeBg,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KpiMetricCard(
+                                etiqueta = "Por Cobrar (${s.pendientesCobro.size})",
+                                valor = dinero(porCobrarCent),
+                                icono = Icons.Default.ReceiptLong,
+                                acentoColor = if (s.modoOscuro) AmbarDorado else AmbarProfundo,
+                                acentoFondo = c.ambarBg,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Column(
+                            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                    s.colaSync.filter { it.tipo == TipoAccionSync.COBRAR_PEDIDO }.forEach { cobroPend ->
             val acentoAmbar = if (s.modoOscuro) AmbarDorado else AmbarProfundo
             Surface(Modifier.fillMaxWidth(), color = c.ambarBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, acentoAmbar.copy(alpha = 0.4f))) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3161,6 +3357,9 @@ private fun CajaScreen(s: PosUiState, vm: PosViewModel) {
                             }
                         }
                         Text("Cajero: ${s.sesion?.usuario?.nombreCompleto} (${turno.cajero})", style = MaterialTheme.typography.bodyMedium, color = BlancoPuro.copy(alpha = 0.9f))
+                        if (turno.fechaApertura.isNotBlank()) {
+                            Text("Apertura: ${formatearHoraLima(turno.fechaApertura)}", style = MaterialTheme.typography.labelSmall.tabular(), color = BlancoPuro.copy(alpha = 0.78f))
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Fondo Inicial: ${dinero(turno.montoInicialCentimos)}", style = MaterialTheme.typography.bodySmall.tabular(), color = AmbarDorado, fontWeight = FontWeight.Bold)
                             EstadoPill(
@@ -3175,33 +3374,25 @@ private fun CajaScreen(s: PosUiState, vm: PosViewModel) {
                 }
             }
 
-            // 2. Selección de Pedido para Cobrar (Cuentas reales enviadas pendientes de pago)
-            Text("Buscar Comanda para Cobrar:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = c.textoPrincipal)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = buscarPedidoId,
-                    onValueChange = { buscarPedidoId = it.filter(Char::isDigit) },
-                    label = { Text("Número de Pedido (ID)") },
-                    placeholder = { Text("ej. 1, 2, 3") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = {
-                        vm.cargarPedidoCaja(buscarPedidoId)
-                    },
-                    enabled = !s.busy && buscarPedidoId.isNotBlank(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) { Text("Cargar Cuenta") }
-            }
+            // 2. Selección de Mesa para Cobrar (solo número de mesa y monto)
+            Text("Selecciona una Mesa para Cobrar:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = c.textoPrincipal)
+            OutlinedTextField(
+                value = buscarPedidoId,
+                onValueChange = { buscarPedidoId = it },
+                label = { Text("Buscar por mesa (ej. 1, 2, 3)") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // Cuentas pendientes reales (disponible para Cajero y Administrador)
-            val cuentasPendientes = s.pendientesCobro
+            val qCaja = buscarPedidoId.trim().lowercase().removePrefix("mesa").trim()
+            val cuentasPendientes = s.pendientesCobro.filter {
+                qCaja.isBlank() || it.codigoMesa.lowercase().contains(qCaja)
+            }
             if (cuentasPendientes.isNotEmpty()) {
-                Text("Cuentas Pendientes de Cobro (${cuentasPendientes.size}):", style = MaterialTheme.typography.labelLarge.tabular(), color = c.textoSecundario)
+                Text("Mesas por Cobrar (${cuentasPendientes.size}):", style = MaterialTheme.typography.labelLarge.tabular(), color = c.textoSecundario)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     items(cuentasPendientes, key = { it.idPedido }) { ped ->
                         val seleccionada = s.pedido?.idPedido == ped.idPedido
@@ -3222,22 +3413,21 @@ private fun CajaScreen(s: PosUiState, vm: PosViewModel) {
                             shadowElevation = if (seleccionada) 3.dp else 0.dp,
                             modifier = Modifier.clickable {
                                 vm.seleccionarPedidoCaja(ped)
-                                buscarPedidoId = ped.idPedido.toString()
                                 efectivoRecibido = ""
                             }
                         ) {
-                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                                 Text(
-                                    "${ped.codigoMesa} · ${ped.codigoPedido}",
+                                    "Mesa ${ped.codigoMesa}",
                                     style = MaterialTheme.typography.titleSmall.tabular(),
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (seleccionada) BlancoPuro else c.textoPrincipal
                                 )
                                 Text(
-                                    "${dinero(ped.importeCentimos)} · ${ped.estado.replace('_', ' ')}",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = if (seleccionada) AmbarDorado else c.textoSecundario,
-                                    fontWeight = FontWeight.SemiBold
+                                    dinero(ped.importeCentimos),
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = if (seleccionada) AmbarDorado else c.acento,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -3910,6 +4100,10 @@ private fun CajaScreen(s: PosUiState, vm: PosViewModel) {
                         }
                     }
                 }
+            }
+        }
+                }
+            }
             }
         }
     }
@@ -4626,26 +4820,201 @@ private fun NuevoInsumoDialog(cerrar: () -> Unit, crear: (String, String, String
 // -------------------------------------------------------------
 
 @Composable
+private fun TarjetaResumenTurnoCard(
+    r: ResumenTurnoCaja,
+    mostrarPagosPorDefecto: Boolean = false,
+    puedeCerrar: Boolean = false,
+    onCerrarClick: () -> Unit = {}
+) {
+    val c = LocalColores.current
+    var verPagos by rememberSaveable(r.idTurno) { mutableStateOf(mostrarPagosPorDefecto) }
+    val abierto = r.estado == "ABIERTO"
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, if (abierto) c.verde.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Turno #${r.idTurno} · ${r.codigoCajero}",
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = c.textoPrincipal
+                    )
+                    Text(
+                        "Apertura: ${formatearHoraLima(r.fechaApertura)}",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = c.textoSecundario
+                    )
+                    Text(
+                        if (!r.fechaCierre.isNullOrBlank()) "Cierre: ${formatearHoraLima(r.fechaCierre)}" else "Cierre: En curso (hasta cierre)",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = if (abierto) c.verde else c.textoSecundario
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EstadoPill(
+                        texto = if (abierto) "ABIERTO" else "CERRADO",
+                        colorContenido = if (abierto) c.verde else c.textoSecundario,
+                        colorFondo = if (abierto) c.verdeBg else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        dotColor = if (abierto) c.verde else c.textoSecundario
+                    )
+                    if (puedeCerrar && abierto) {
+                        OutlinedButton(
+                            onClick = onCerrarClick,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, RojoCoral.copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("Cerrar", fontSize = 11.sp, color = RojoCoral, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = c.acentoSuave,
+                border = BorderStroke(1.dp, c.acento.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("TOTAL VENTAS DEL TURNO", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = c.acento)
+                        Text("${r.cantidadPagos} cobros confirmados", style = MaterialTheme.typography.labelSmall.tabular(), color = c.textoSecundario)
+                    }
+                    Text(
+                        dinero(r.totalVentasCentimos),
+                        style = MaterialTheme.typography.headlineSmall.tabular(),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = c.acento
+                    )
+                }
+            }
+
+            // Desglose por método de pago
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Desglose por método de pago", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = c.textoSecundario)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Efectivo", style = MaterialTheme.typography.bodySmall, color = c.textoPrincipal)
+                        Text(dinero(r.totalEfectivoCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = c.textoPrincipal)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Yape", style = MaterialTheme.typography.bodySmall, color = c.textoPrincipal)
+                        Text(dinero(r.totalYapeCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = c.textoPrincipal)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Plin", style = MaterialTheme.typography.bodySmall, color = c.textoPrincipal)
+                        Text(dinero(r.totalPlinCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = c.textoPrincipal)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Tarjeta", style = MaterialTheme.typography.bodySmall, color = c.textoPrincipal)
+                        Text(dinero(r.totalTarjetaCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = c.textoPrincipal)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Fondo inicial", style = MaterialTheme.typography.bodySmall, color = c.textoSecundario)
+                        Text(dinero(r.montoInicialCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.SemiBold, color = c.textoPrincipal)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Efectivo esperado en caja", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = c.textoPrincipal)
+                        Text(dinero(r.efectivoEsperadoEnCajaCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.ExtraBold, color = c.verde)
+                    }
+                    r.montoRealCentimos?.let { real ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Efectivo real contado", style = MaterialTheme.typography.bodySmall, color = c.textoSecundario)
+                            Text(dinero(real), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = c.textoPrincipal)
+                        }
+                    }
+                    r.diferenciaCentimos?.let { diff ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Diferencia de arqueo", style = MaterialTheme.typography.bodySmall, color = c.textoSecundario)
+                            Text(dinero(diff), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = if (diff == 0L) c.verde else RojoCoral)
+                        }
+                    }
+                }
+            }
+
+            if (r.pagos.isNotEmpty()) {
+                TextButton(
+                    onClick = { verPagos = !verPagos },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                ) {
+                    Text(if (verPagos) "Ocultar detalle de cobros (${r.pagos.size})" else "Ver detalle de cobros (${r.pagos.size})", fontWeight = FontWeight.Bold)
+                }
+                if (verPagos) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        r.pagos.forEach { pago ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Pedido #${pago.idPedido} · ${pago.metodo}", style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Bold, color = c.textoPrincipal)
+                                        val ref = listOfNotNull(
+                                            formatearHoraLima(pago.fechaCreacion).takeIf { it.isNotBlank() },
+                                            pago.numeroOperacion?.takeIf { it.isNotBlank() }?.let { "Op: $it" }
+                                        ).joinToString(" · ")
+                                        if (ref.isNotBlank()) {
+                                            Text(ref, style = MaterialTheme.typography.labelSmall.tabular(), color = c.textoSecundario)
+                                        }
+                                    }
+                                    Text(dinero(pago.importeCentimos), style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.ExtraBold, color = c.acento)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReportesScreen(s: PosUiState, vm: PosViewModel) {
     val c = LocalColores.current
-    var tabReporte by rememberSaveable { mutableStateOf("Horas") }
+    val pagerRep = rememberPagerState(pageCount = { 4 })
+    val scopeRep = rememberCoroutineScope()
+    var cerrarTurnoObjetivo by remember { mutableStateOf<ResumenTurnoCaja?>(null) }
+    var efectivoCerrarObj by remember { mutableStateOf("") }
+    var motivoCerrarObj by remember { mutableStateOf("") }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Spacer(Modifier.height(4.dp))
-        Heading("Analítica & Reportes de Venta", "Métricas de facturación, horas punta y platos populares")
+        Heading("Analítica & Reportes de Venta", "Métricas por hora, platos, ventas de caja y auditoría")
 
         PrimaryTabRow(
-            selectedTabIndex = if (tabReporte == "Horas") 0 else if (tabReporte == "Platos") 1 else 2,
+            selectedTabIndex = pagerRep.currentPage,
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = c.acento
         ) {
-            Tab(selected = tabReporte == "Horas", onClick = { tabReporte = "Horas" }, text = { Text("Ventas x Hora") })
-            Tab(selected = tabReporte == "Platos", onClick = { tabReporte = "Platos" }, text = { Text("Top Platos") })
-            Tab(selected = tabReporte == "Auditoría", onClick = { tabReporte = "Auditoría" }, text = { Text("Auditoría") })
+            listOf("Por Hora", "Top Platos", "Caja / Turno", "Auditoría").forEachIndexed { index, label ->
+                Tab(
+                    selected = pagerRep.currentPage == index,
+                    onClick = { scopeRep.launch { pagerRep.animateScrollToPage(index) } },
+                    text = { Text(label, maxLines = 1, softWrap = false, fontSize = 12.sp) }
+                )
+            }
         }
 
-        when (tabReporte) {
-            "Horas" -> {
+        HorizontalPager(state = pagerRep, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+            when (page) {
+                0 -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                     // 1. Tarjeta visual "Curva de Flujo Operativo" (Bistro & Gourmet M3)
                     item {
@@ -4776,9 +5145,10 @@ private fun ReportesScreen(s: PosUiState, vm: PosViewModel) {
                         }
                     }
                 }
-            }
-            "Platos" -> {
-                if (s.platosPopulares.isEmpty()) {
+                }
+                1 -> {
+                    // Platos Populares (HU-28)
+                    if (s.platosPopulares.isEmpty()) {
                     Empty("Sin platos populares", "Los platos más vendidos aparecerán aquí tras registrar ventas.")
                 } else {
                     val maxCantidad = s.platosPopulares.maxOfOrNull { it.cantidadVendida }?.coerceAtLeast(1) ?: 1
@@ -4812,8 +5182,29 @@ private fun ReportesScreen(s: PosUiState, vm: PosViewModel) {
                         }
                     }
                 }
-            }
-            else -> {
+                }
+                2 -> {
+                    // Ventas totales por Turno de Caja (desde apertura hasta cierre)
+                    if (s.turnosCaja.isEmpty()) {
+                        Empty("Sin turnos de caja registrados", "Aquí aparecerá el total vendido desde que abres caja hasta que la cierras.")
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                            items(s.turnosCaja, key = { it.idTurno }) { turno ->
+                                TarjetaResumenTurnoCard(
+                                    r = turno,
+                                    mostrarPagosPorDefecto = false,
+                                    puedeCerrar = s.puedeAdmin || s.sesion?.usuario?.codigoTrabajador.equals(turno.codigoCajero, ignoreCase = true),
+                                    onCerrarClick = {
+                                        cerrarTurnoObjetivo = turno
+                                        efectivoCerrarObj = ""
+                                        motivoCerrarObj = ""
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                else -> {
                 // Auditoría de Descuentos y Anulaciones (HU-25)
                 if (s.auditoria.isEmpty()) {
                     Empty("Sin registros de auditoría", "Las anulaciones y descuentos aplicados se registran de forma inmutable.")
@@ -4844,6 +5235,189 @@ private fun ReportesScreen(s: PosUiState, vm: PosViewModel) {
                 }
             }
         }
+    }
+
+    // Cierra el contenedor principal antes del diálogo de cierre de turno.
+    // Mantener el diálogo fuera del Column evita que las funciones siguientes
+    // se interpreten como funciones locales durante la compilación Kotlin.
+    }
+
+    cerrarTurnoObjetivo?.let { turnoObj ->
+        AlertDialog(
+            onDismissRequest = { cerrarTurnoObjetivo = null },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("Cerrar Turno #${turnoObj.idTurno} (${turnoObj.codigoCajero})", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Efectivo esperado en gaveta: ${dinero(turnoObj.efectivoEsperadoEnCajaCentimos)}",
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.verde
+                    )
+                    OutlinedTextField(
+                        value = efectivoCerrarObj,
+                        onValueChange = { efectivoCerrarObj = it },
+                        label = { Text("Efectivo Físico Contado (S/.)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = motivoCerrarObj,
+                        onValueChange = { motivoCerrarObj = it },
+                        label = { Text("Observaciones / Motivo") },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val real = efectivoCerrarObj.toDoubleOrNull() ?: 0.0
+                        vm.cerrarTurnoPorId(turnoObj.idTurno, real, motivoCerrarObj)
+                        cerrarTurnoObjetivo = null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RojoCoral)
+                ) { Text("Confirmar Cierre") }
+            },
+            dismissButton = { TextButton(onClick = { cerrarTurnoObjetivo = null }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun MenuAdminScreen(s: PosUiState, vm: PosViewModel) {
+    val c = LocalColores.current
+    var buscar by rememberSaveable { mutableStateOf("") }
+    var crearModal by remember { mutableStateOf(false) }
+    var editarObj by remember { mutableStateOf<pe.edu.upeu.nullpointerpos.data.remote.dto.ProductoAdminDto?>(null) }
+
+    LaunchedEffect(Unit) { vm.cargarMenuAdmin() }
+
+    val lista = s.productosAdmin.filter {
+        buscar.isBlank() || it.nombre.contains(buscar, ignoreCase = true) || it.categoria.contains(buscar, ignoreCase = true)
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Heading("Gestión de Menú", "Agregar, editar y activar/inactivar platos", Modifier.weight(1f))
+            Button(
+                onClick = { crearModal = true },
+                enabled = !s.busy,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Nuevo", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        OutlinedTextField(
+            value = buscar,
+            onValueChange = { buscar = it },
+            label = { Text("Buscar plato o categoría") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(lista, key = { it.idProducto }) { p ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.nombre, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = c.textoPrincipal)
+                                Text("${p.categoria} · S/ ${p.precioUnitario.content}", style = MaterialTheme.typography.bodySmall.tabular(), color = c.textoSecundario)
+                            }
+                            EstadoPill(
+                                texto = if (p.activo) "ACTIVO" else "INACTIVO",
+                                colorContenido = if (p.activo) c.verde else RojoCoral,
+                                colorFondo = if (p.activo) c.verdeBg else c.rojoBg,
+                                dotColor = if (p.activo) c.verde else RojoCoral
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { editarObj = p }, enabled = !s.busy, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f)) {
+                                Text("Editar", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { if (p.activo) vm.desactivarProductoAdmin(p.idProducto) else vm.restaurarProductoAdmin(p.idProducto) },
+                                enabled = !s.busy,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (p.activo) RojoCoral.copy(alpha = 0.5f) else c.verde.copy(alpha = 0.5f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (p.activo) "Desactivar" else "Restaurar", fontSize = 12.sp, color = if (p.activo) RojoCoral else c.verde)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (crearModal || editarObj != null) {
+        val edit = editarObj
+        var nombre by remember(edit) { mutableStateOf(edit?.nombre ?: "") }
+        var desc by remember(edit) { mutableStateOf(edit?.descripcion ?: "") }
+        var precio by remember(edit) { mutableStateOf(edit?.precioUnitario?.content ?: "") }
+        var idCat by remember(edit, s.categoriasAdmin) { mutableStateOf(edit?.idCategoria ?: s.categoriasAdmin.firstOrNull()?.idCategoria ?: 1L) }
+        var idEst by remember(edit, s.estacionesAdmin) { mutableStateOf(edit?.idEstacionCocina ?: s.estacionesAdmin.firstOrNull()?.idEstacionCocina ?: 1L) }
+        AlertDialog(
+            onDismissRequest = { crearModal = false; editarObj = null },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text(if (edit == null) "Nuevo Plato" else "Editar Plato", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = nombre, onValueChange = { nombre = it }, label = { Text("Nombre del plato") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Descripción") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = precio, onValueChange = { precio = it }, label = { Text("Precio (S/.)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (s.categoriasAdmin.isNotEmpty()) {
+                        Text("Categoría:", style = MaterialTheme.typography.labelSmall, color = c.textoSecundario)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            s.categoriasAdmin.forEach { cat ->
+                                FilterChip(selected = idCat == cat.idCategoria, onClick = { idCat = cat.idCategoria }, label = { Text(cat.nombre, maxLines = 1) })
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pr = precio.toDoubleOrNull() ?: 0.0
+                        if (edit == null) vm.crearProductoAdmin(nombre, desc, pr, idCat, idEst, 10)
+                        else vm.actualizarProductoAdmin(
+                            edit.idProducto,
+                            nombre,
+                            desc,
+                            pr,
+                            idCat,
+                            idEst,
+                            edit.tiempoPreparacionMinutos ?: 10,
+                            edit.disponible,
+                            edit.codigoProducto,
+                            edit.urlImagen,
+                            edit.destacado,
+                            edit.ordenVisualizacion
+                        )
+                        crearModal = false; editarObj = null
+                    },
+                    enabled = nombre.isNotBlank() && (precio.toDoubleOrNull() ?: 0.0) >= 0.0
+                ) { Text("Guardar") }
+            },
+            dismissButton = { TextButton(onClick = { crearModal = false; editarObj = null }) { Text("Cancelar") } }
+        )
     }
 }
 
@@ -4911,7 +5485,7 @@ private fun Usuarios(s: PosUiState, vm: PosViewModel) {
                                 onClick = { confirmar = u },
                                 enabled = !s.busy && u.idUsuario != s.sesion?.usuario?.idUsuario
                             ) {
-                                Text(if (u.activo) "Desactivar" else "Activar", color = if (u.activo) RojoCoral else c.verde, fontWeight = FontWeight.Bold)
+                                Text(if (u.activo) "Eliminar acceso" else "Activar", color = if (u.activo) RojoCoral else c.verde, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -4922,8 +5496,12 @@ private fun Usuarios(s: PosUiState, vm: PosViewModel) {
 
     confirmar?.let { u ->
         Confirmar(
-            if (u.activo) "Desactivar usuario" else "Activar usuario",
-            "¿Deseas cambiar el estado de acceso de '${u.nombreCompleto}'?",
+            if (u.activo) "Eliminar usuario" else "Activar usuario",
+            if (u.activo) {
+                "Se bloqueará su acceso y se conservará el historial para no romper auditorías. ¿Deseas continuar?"
+            } else {
+                "¿Deseas volver a habilitar el acceso de '${u.nombreCompleto}'?"
+            },
             { confirmar = null }
         ) {
             confirmar = null
@@ -5053,8 +5631,7 @@ private fun Cuenta(s: PosUiState, vm: PosViewModel) {
                     }
                 }
 
-                Text("Servidor Gateway: ${s.servidor.ifBlank { "http://10.40.79.37:8080" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                Text("Sistema NullPointer POS con arquitectura limpia para Sprints 1, 2 y 3.", style = MaterialTheme.typography.bodySmall, color = c.textoSecundario)
+                Text("Sistema NullPointer POS · Wendy's Food", style = MaterialTheme.typography.bodySmall, color = c.textoSecundario)
             }
         }
 

@@ -34,6 +34,7 @@ interface PosRepository {
     suspend fun usuarios(): List<Cuenta>
     suspend fun crearUsuario(codigo: String, nombre: String, correo: String, pin: String, rol: String)
     suspend fun activarUsuario(id: Long, activo: Boolean)
+    suspend fun eliminarUsuario(id: Long) { activarUsuario(id, false) }
 
     // Sprint 2 - Cocina KDS
     suspend fun cocina(): List<Pedido>
@@ -50,8 +51,13 @@ interface PosRepository {
     suspend fun cobrarDigital(idPedido: Long, idTurno: Long, metodo: String, total: Double, operacion: String, ultimos4: String): CobroResultado
     suspend fun cobrarMixto(idPedido: Long, idTurno: Long, partes: List<Triple<String, Double, String?>>): CobroResultado
     suspend fun cierreCaja(idTurno: Long, efectivoReal: Double, motivo: String): CierreCajaInfo
+    suspend fun cerrarTurnoPorId(idTurno: Long, efectivoReal: Double, motivo: String): CierreCajaInfo =
+        cierreCaja(idTurno, efectivoReal, motivo)
+    suspend fun resumenTurnoActual(): ResumenTurnoCaja? = null
+    suspend fun turnosCaja(): List<ResumenTurnoCaja> = emptyList()
     suspend fun simularTarjeta(solicitud: pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudSimularTarjeta): pe.edu.upeu.nullpointerpos.data.remote.dto.RespuestaSimuladorTarjeta
     suspend fun emitirComprobanteSunat(solicitud: pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudEmitirComprobante): pe.edu.upeu.nullpointerpos.data.remote.dto.RespuestaComprobanteSunat
+    suspend fun reintentarComprobante(idComprobante: Long): pe.edu.upeu.nullpointerpos.data.remote.dto.RespuestaComprobanteSunat
 
     // Sprint 3 - Facturación, Descuentos & WhatsApp
     suspend fun buscarCliente(tipo: String, numero: String): ClienteDoc?
@@ -60,6 +66,9 @@ interface PosRepository {
     suspend fun descargarPdfComprobante(idComprobante: Long): ByteArray
     suspend fun aplicarDescuento(idPedido: Long, porcentaje: Double, motivo: String)
     suspend fun anularPedido(idPedido: Long, motivo: String)
+    suspend fun eliminarPedido(idPedido: Long) {
+        anularPedido(idPedido, "Eliminado por el administrador")
+    }
 
     // Sprint 3 - Inventario & Recetas
     suspend fun insumos(): List<Insumo>
@@ -73,4 +82,20 @@ interface PosRepository {
     suspend fun reporteVentasPorHora(): List<VentaPorHora>
     suspend fun reportePlatosPopulares(): List<PlatoPopular>
     suspend fun auditoriaPedidos(): List<AuditoriaRegistro>
+
+    // Admin Mesas & Menú
+    suspend fun mesasAdmin(): List<Mesa> = emptyList()
+    suspend fun crearMesa(codigoMesa: String, nombreArea: String, capacidad: Int): Mesa = error("no implementado")
+    suspend fun actualizarMesa(idMesa: Long, codigoMesa: String, nombreArea: String, capacidad: Int): Mesa = error("no implementado")
+    suspend fun desactivarMesa(idMesa: Long) {}
+    suspend fun restaurarMesa(idMesa: Long): Mesa = error("no implementado")
+    suspend fun marcarMesaFueraServicio(idMesa: Long): Mesa = error("no implementado")
+    suspend fun habilitarMesa(idMesa: Long): Mesa = error("no implementado")
+    suspend fun productosAdmin(): List<pe.edu.upeu.nullpointerpos.data.remote.dto.ProductoAdminDto> = emptyList()
+    suspend fun categoriasAdmin(): List<pe.edu.upeu.nullpointerpos.data.remote.dto.CategoriaAdminDto> = emptyList()
+    suspend fun estacionesAdmin(): List<pe.edu.upeu.nullpointerpos.data.remote.dto.EstacionCocinaDto> = emptyList()
+    suspend fun crearProductoAdmin(b: pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudProductoAdmin): pe.edu.upeu.nullpointerpos.data.remote.dto.ProductoAdminDto = error("no implementado")
+    suspend fun actualizarProductoAdmin(idProducto: Long, b: pe.edu.upeu.nullpointerpos.data.remote.dto.SolicitudProductoAdmin): pe.edu.upeu.nullpointerpos.data.remote.dto.ProductoAdminDto = error("no implementado")
+    suspend fun desactivarProductoAdmin(idProducto: Long) {}
+    suspend fun restaurarProductoAdmin(idProducto: Long): pe.edu.upeu.nullpointerpos.data.remote.dto.ProductoAdminDto = error("no implementado")
 }

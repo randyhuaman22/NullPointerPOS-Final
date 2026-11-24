@@ -124,3 +124,37 @@ fun AuditoriaPedidoDto.dominio() = AuditoriaRegistro(
     fechaHora = fechaHora,
     nombreEntidad = nombre_entidad ?: "PEDIDO"
 )
+
+fun PagoTurnoDto.dominio() = PagoTurno(
+    idPago = idPago,
+    idPedido = idPedido,
+    metodo = metodo,
+    importeCentimos = centimos(importe.content),
+    importeRecibidoCentimos = importeRecibido?.let { centimos(it.content) } ?: centimos(importe.content),
+    vueltoCentimos = vuelto?.let { centimos(it.content) } ?: 0L,
+    numeroOperacion = numeroOperacion,
+    ultimosDigitos = ultimosDigitos,
+    estado = estado,
+    fechaCreacion = fechaCreacion ?: ""
+)
+
+fun ResumenTurnoCajaDto.dominio() = ResumenTurnoCaja(
+    idTurno = idTurno,
+    idCajero = idCajero,
+    codigoCajero = codigoCajero,
+    estado = estado,
+    montoInicialCentimos = centimos(montoInicial.content),
+    fechaApertura = fechaApertura ?: "",
+    fechaCierre = fechaCierre,
+    cantidadPagos = cantidadPagos,
+    totalVentasCentimos = centimos(totalVentas.content),
+    totalEfectivoCentimos = centimos(totalEfectivo.content),
+    totalYapeCentimos = centimos(totalYape.content),
+    totalPlinCentimos = centimos(totalPlin.content),
+    totalTarjetaCentimos = centimos(totalTarjeta.content),
+    totalDigitalCentimos = centimos(totalDigital.content),
+    efectivoEsperadoEnCajaCentimos = centimos(efectivoEsperadoEnCaja.content),
+    montoRealCentimos = montoReal?.let { centimos(it.content) },
+    diferenciaCentimos = diferencia?.let { centimos(it.content) },
+    pagos = pagos.map { it.dominio() }
+)

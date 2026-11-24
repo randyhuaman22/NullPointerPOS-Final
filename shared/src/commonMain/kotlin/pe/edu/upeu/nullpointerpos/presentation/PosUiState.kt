@@ -47,6 +47,8 @@ data class PosUiState(
     val pendientesCobro: List<Pedido> = emptyList(),
     val turnoCaja: TurnoCaja? = null,
     val cierreInfo: CierreCajaInfo? = null,
+    val resumenTurnoActual: ResumenTurnoCaja? = null,
+    val turnosCaja: List<ResumenTurnoCaja> = emptyList(),
     val clienteSeleccionado: ClienteDoc? = null,
     val buscandoCliente: Boolean = false,
     val clienteAviso: String? = null,
@@ -61,6 +63,10 @@ data class PosUiState(
 
     // Administración, Auditoría y Reportes (Sprint 1 y 3)
     val usuarios: List<Cuenta> = emptyList(),
+    val mesasAdmin: List<Mesa> = emptyList(),
+    val productosAdmin: List<pe.edu.upeu.nullpointerpos.data.remote.dto.ProductoAdminDto> = emptyList(),
+    val categoriasAdmin: List<pe.edu.upeu.nullpointerpos.data.remote.dto.CategoriaAdminDto> = emptyList(),
+    val estacionesAdmin: List<pe.edu.upeu.nullpointerpos.data.remote.dto.EstacionCocinaDto> = emptyList(),
     val ventasPorHora: List<VentaPorHora> = emptyList(),
     val platosPopulares: List<PlatoPopular> = emptyList(),
     val auditoria: List<AuditoriaRegistro> = emptyList()

@@ -26,6 +26,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -80,6 +83,11 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import java.io.File
 import java.lang.ref.WeakReference
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,6 +103,8 @@ private const val CANAL_MOZO_ID = "wendys_mozo_listo_v2"
 lateinit var androidContext: Context
 var currentActivityRef: WeakReference<Activity>? = null
 private val destinoNotificacionState = MutableStateFlow<String?>(null)
+private const val ALIAS_PREFERENCIAS = "wendys_pos_preferencias_v1"
+private const val PREFIJO_CIFRADO = "enc1:"
 
 fun registrarDestinoNotificacion(destino: String?) {
     if (!destino.isNullOrBlank()) {
@@ -110,13 +120,64 @@ actual fun limpiarDestinoNotificacion() {
 
 actual fun preferencias(): Preferencias = object : Preferencias {
     private val prefs = androidContext.getSharedPreferences("nullpointer_pos", Context.MODE_PRIVATE)
-    override fun leer(clave: String) = prefs.getString(clave, null)
-    override fun guardar(clave: String, valor: String) { prefs.edit().putString(clave, valor).commit() }
+    private val claveCifrado: SecretKey? by lazy { obtenerClaveCifrado() }
+
+    override fun leer(clave: String): String? {
+        val almacenado = prefs.getString(clave, null) ?: return null
+        if (!almacenado.startsWith(PREFIJO_CIFRADO)) return almacenado // migración transparente
+        return descifrar(almacenado, claveCifrado)
+    }
+
+    override fun guardar(clave: String, valor: String) {
+        val protegido = cifrar(valor, claveCifrado) ?: valor
+        prefs.edit().putString(clave, protegido).commit()
+    }
+
+    private fun obtenerClaveCifrado(): SecretKey? = runCatching {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!keyStore.containsAlias(ALIAS_PREFERENCIAS)) {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    ALIAS_PREFERENCIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            generator.generateKey()
+        }
+        keyStore.getKey(ALIAS_PREFERENCIAS, null) as SecretKey
+    }.getOrNull()
+
+    private fun cifrar(valor: String, clave: SecretKey?): String? = runCatching {
+        if (clave == null) return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, clave)
+        val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val datos = Base64.encodeToString(cipher.doFinal(valor.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        "$PREFIJO_CIFRADO$iv:$datos"
+    }.getOrNull()
+
+    private fun descifrar(valor: String, clave: SecretKey?): String? = runCatching {
+        if (clave == null) return null
+        val partes = valor.removePrefix(PREFIJO_CIFRADO).split(':', limit = 2)
+        require(partes.size == 2)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, clave, GCMParameterSpec(128, Base64.decode(partes[0], Base64.NO_WRAP)))
+        cipher.doFinal(Base64.decode(partes[1], Base64.NO_WRAP)).toString(Charsets.UTF_8)
+    }.getOrNull()
 }
 actual fun motorHttp(): HttpClientEngine = OkHttp.create()
 actual fun servidorInicial(): String {
-    val emulador = android.os.Build.FINGERPRINT.startsWith("generic") || android.os.Build.MODEL.contains("sdk_gphone", ignoreCase = true)
-    return if (emulador) "http://10.0.2.2:8080" else "http://10.40.79.37:8080"
+    // Build.* puede venir nulo en las pruebas host; en Android real siempre
+    // contiene valores. El fallback evita que la app falle antes del login.
+    val fingerprint = android.os.Build.FINGERPRINT.orEmpty()
+    val model = android.os.Build.MODEL.orEmpty()
+    val emulador = fingerprint.startsWith("generic") || model.contains("sdk_gphone", ignoreCase = true)
+    return if (emulador) "http://10.0.2.2:8080" else "http://192.168.1.10:8080"
 }
 
 private fun obtenerUriSonido(nombreRaw: String): Uri {
